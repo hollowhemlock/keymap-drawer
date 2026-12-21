@@ -1,44 +1,22 @@
-# Transform Example
+# Ferris Sweep example
 
-Example files for the `transform` stacked-layer recipe. See [TRANSFORM.md](../../TRANSFORM.md) for full documentation.
+Follow the [quick start](../../TRANSFORM.md#quick-start) to regenerate [`stacked.yaml`](stacked.yaml) and [`stacked.svg`](stacked.svg) from [`ferris_sweep.yaml`](ferris_sweep.yaml) and [`config.yaml`](config.yaml).
 
-## Files
+The center of each key shows `colemak_dh`. The top corners show `fun` and `sys`, and the bottom corners show `num` and `nav`.
+The second diagram shows 30 combos from `colemak_dh` and `num`. The four combos unique to `nav` use the same key pairs as the parentheses and brackets, so the example omits them to avoid overlapping labels.
 
-- `ferris_sweep.yaml` - Parsed keymap with multiple layers
-- `config.yaml` - Configuration with corner styling and filtering
+## Try a different arrangement
 
-## Commands
+To show combos on the keys, change the last argument of `--move-combos` from `stacked_combos` to `stacked` in the quick start.
 
-```bash
-# Stack and draw
-keymap -c config.yaml transform ferris_sweep.yaml \
-  --include-layers colemak_dh fun sys num nav \
-  --move-layer colemak_dh stacked \
-  --move-layer fun stacked:tl \
-  --move-layer sys stacked:tr \
-  --move-layer num stacked:bl \
-  --move-layer nav stacked:br \
-  | keymap -c config.yaml draw -k "ferris/sweep" - -o stacked.svg
+To draw just the keys, run this command in `examples/transform/`.
 
-# With combos stacked
-keymap -c config.yaml transform ferris_sweep.yaml \
-  --include-layers colemak_dh fun sys num nav \
-  --move-layer colemak_dh stacked \
-  --move-layer fun stacked:tl \
-  --move-layer sys stacked:tr \
-  --move-layer num stacked:bl \
-  --move-layer nav stacked:br \
-  --move-combos colemak_dh,nav,num stacked -o stacked.yaml
-keymap -c config.yaml draw -k "ferris/sweep" stacked.yaml -o stacked.svg
-
-# With combos as a separate layer
-keymap -c config.yaml transform ferris_sweep.yaml \
-  --include-layers colemak_dh fun sys num nav \
-  --move-layer colemak_dh stacked \
-  --move-layer fun stacked:tl \
-  --move-layer sys stacked:tr \
-  --move-layer num stacked:bl \
-  --move-layer nav stacked:br \
-  --move-combos colemak_dh,nav,num stacked_combos -o stacked.yaml
-keymap -c config.yaml draw -k "ferris/sweep" stacked.yaml -o stacked.svg
+```sh
+keymap -c config.yaml draw -k ferris/sweep stacked.yaml --select-layers stacked --keys-only -o keys.svg
 ```
+
+## Parsing ZMK firmware
+
+The quick start uses an already parsed keymap. If you start from the [Ferris Sweep ZMK source](https://github.com/hollowhemlock/zmk-config/blob/05cc83126e459070a86332f26720c807d8217181/config/base.keymap), copy the [`zmk_combos` settings](parse_config.yaml) into your existing keymap-drawer `parse_config` before running `keymap parse`. The names must match your firmware's combo nodes.
+
+To include the four `nav` combos, use that new parse output as the transform input and change the combo move to `--move-combos colemak_dh,nav,num stacked_combos`. The parser settings place the `nav` labels below the other labels on the same key pairs.

@@ -415,11 +415,12 @@ _Default:_ `[]`
 ## Transform Configuration
 
 These settings are nested under the `transform_config` field and apply to the `keymap transform` subcommand.
-This field can also be set in the keymap YAML which overrides the global configuration.
+Settings in the keymap YAML override the corresponding settings in the config file.
+These filters only apply to destination fields written by `--move-layer`. Moving a whole layer applies all three filters.
+
 #### `hidden_corner_legends`
 
-Values to hide in corner positions (e.g., modifier symbols like "sticky" or glyphs like `$$mdi:pause$$`).
-When a corner layer key's tap legend matches one of these values, it won't be displayed in the stacked output.
+Legends to hide in the four corners, such as modifier symbols or glyphs like `$$mdi:pause$$`.
 
 _Type:_ `list[str]`
 

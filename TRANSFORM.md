@@ -1,146 +1,90 @@
-# Keymap Transformations
+# Keymap transformations
 
-The `keymap transform` command restructures a keymap YAML into another keymap YAML.
+`keymap transform` combines, filters, or rearranges layers and combos.
+Write the result to a new YAML file. Comments, formatting, and YAML anchors are lost.
 
-`transform` output is intentionally lossy with respect to comments, formatting, and YAML anchors because the result is reserialized.
+## Quick start
 
-## Stacked layer recipe
-
-This recipe combines multiple layers into a single diagram with corner legends.
-
-![Stacked layers example](examples/transform/stacked.svg)
+Run this example from the repository root. It stacks five Ferris Sweep layers and draws combos from `colemak_dh` and `num` separately.
 
 ```sh
-keymap transform keymap.yaml \
-  --include-layers Base Fun Sys Num Nav \
-  --move-layer Base stacked \
-  --move-layer Fun stacked:tl \
-  --move-layer Sys stacked:tr \
-  --move-layer Num stacked:bl \
-  --move-layer Nav stacked:br \
-  > stacked.yaml
-
-keymap draw stacked.yaml > showcase_stacked.svg
-```
-
-Each key in the output can show:
-- Center: primary layer tap/hold/shifted values
-- Corners (`tl`/`tr`/`bl`/`br`): tap values from the moved layers
-
-## Generic options
-
-| Option | Description |
-|--------|-------------|
-| `--include-layers LAYER...` | Restrict the working set before applying moves |
-| `--exclude-layers LAYER...` | Remove layers after all moves are applied |
-| `--move-layer SRC[:FIELD] TARGET[:FIELD]` | Move a full layer or one legend field |
-| `--move-combos SOURCE_SET TARGET` | Move combos from `*` or a comma-separated source layer list |
-| `-o, --output` | Output file (default: stdout) |
-
-Collision policy is intentionally strict:
-- Operations run left to right
-- Target layers can be auto-created empty
-- A move can only write into an empty destination
-- Reusing the same destination field is an error
-- Full-layer moves can only target missing or empty layers
-
-Error messages include the failing flag payload and the concrete destination, e.g. `Base[12].tr is already set`.
-
-## Combo move behavior
-
-Each combo without `draw_separate` may match at most one `--move-combos` operation. Matching uses its memberships in the selected original layers. A shared combo can match multiple operations even when their source lists do not overlap.
-
-For example, a combo with `l: [Base, Nav]` makes this command fail:
-
-```sh
-keymap transform keymap.yaml \
-  --move-combos Base BaseCombos \
-  --move-combos Nav NavCombos
-```
-
-To move both memberships to one destination, use a single operation:
-
-```sh
-keymap transform keymap.yaml --move-combos Base,Nav Combos
-```
-
-Splitting a shared combo across different destinations is currently unsupported. Global combos (those without explicit layer memberships) can also match multiple source-specific operations. Combos marked `draw_separate` are skipped by combo moves.
-
-Trigger-key references (`tk`) are resolved against the selected original layers before combo memberships are rewritten and are serialized as concrete positions (`p`). This preserves their positions when source legends move or the destination layer is empty.
-
-## Combo recipes
-
-Move combos onto the stacked layer itself:
-
-```sh
-keymap transform keymap.yaml \
+cd examples/transform
+keymap -c config.yaml transform ferris_sweep.yaml \
   --include-layers colemak_dh fun sys num nav \
   --move-layer colemak_dh stacked \
   --move-layer fun stacked:tl \
   --move-layer sys stacked:tr \
   --move-layer num stacked:bl \
   --move-layer nav stacked:br \
-  --move-combos colemak_dh,nav,num stacked \
-  > stacked.yaml
+  --move-combos colemak_dh,num stacked_combos \
+  -o stacked.yaml
+keymap -c config.yaml draw -k ferris/sweep stacked.yaml -o stacked.svg
 ```
 
-Move combos onto a separate empty layer for a second diagram:
+![Ferris Sweep with five stacked layers above a separate combo diagram](examples/transform/stacked.svg)
 
-```sh
-keymap transform keymap.yaml \
-  --include-layers colemak_dh fun sys num nav \
-  --move-layer colemak_dh stacked \
-  --move-layer fun stacked:tl \
-  --move-layer sys stacked:tr \
-  --move-layer num stacked:bl \
-  --move-layer nav stacked:br \
-  --move-combos colemak_dh,nav,num stacked_combos \
-  > stacked.yaml
-```
+## Moving layers
 
-This creates:
-- `stacked` for the main stacked diagram
-- `stacked_combos` as an empty layer with combos overlaid on it
+**Every layer move removes its source.** Specify a destination field to keep just one legend per key.
 
-## Configuration
+- `--move-layer Base stacked` moves the whole layer, including its combo memberships.
+- `--move-layer Nav Base:tr` moves only the tap legends to the top-right corners of `Base`.
+- `--move-layer Nav:h Base:tr` moves only the hold legends there.
 
-### `transform_config`
-
-Add to your config YAML:
+Here is one key before and after `--move-layer Nav Base:tr --move-layer Num Base:bl`.
 
 ```yaml
-transform_config:
-  hidden_corner_legends:
-    - ⇧
-    - ⌃
-    - ⌥
-    - ⌘
-    - sticky
-    - $$mdi:pause$$
+# Before
+layers: {Base: [A], Nav: [Left], Num: ['1']}
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `hidden_corner_legends` | `list[str]` | Values to hide in corner positions |
-| `hidden_held_legends` | `list[str]` | Hold legend values to hide |
-| `hidden_shifted_legends` | `list[str]` | Shifted legend values to hide |
-
-## CSS styling
-
-Corner legends use CSS classes `tl`, `tr`, `bl`, `br` for styling. Add to `draw_config.svg_extra_style`:
-
-```css
-text.tl { fill: #F93827; font-size: 8px; text-anchor: start; dominant-baseline: hanging; }
-text.tr { fill: #2563EB; font-size: 8px; text-anchor: end; dominant-baseline: hanging; }
-text.bl { fill: #16A34A; font-size: 8px; text-anchor: start; dominant-baseline: auto; }
-text.br { fill: #FF9D23; font-size: 8px; text-anchor: end; dominant-baseline: auto; }
-
-use.tl { fill: #F93827; }
-use.tr { fill: #2563EB; }
-use.bl { fill: #16A34A; }
-use.br { fill: #FF9D23; }
+```yaml
+# After
+layers:
+  Base: [{t: A, tr: Left, bl: '1'}]
 ```
 
-Layer activator keys can still be styled with custom `type` values such as `layer-tl` or `layer-br`, exactly as before.
+| Field | Legend |
+| --- | --- |
+| `t`, `h`, `s` | Tap, hold, shifted |
+| `left`, `right` | Left and right edges |
+| `tl`, `tr`, `bl`, `br` | Top left, top right, bottom left, bottom right |
 
-See [`examples/transform/`](examples/transform/) for a complete working example.
+## Moving combos
+
+**Moving legends to corners does not move combos.** A combo disappears if you remove all its layers.
+To keep it, use `--move-combos` with the **original layer names**.
+
+| Argument | Result |
+| --- | --- |
+| `--move-combos num stacked` | Overlay combos from `num` on the keys. |
+| `--move-combos colemak_dh,num stacked` | Overlay combos from two layers. |
+| `--move-combos colemak_dh,num stacked_combos` | Draw those combos separately, as above. |
+| `--move-combos '*' stacked_combos` | Move combos from every included layer. Quote `*` to prevent shell expansion. |
+
+- For a combo shared by `Base` and `Nav`, `--move-combos Nav Combos` keeps it on `Base` too.
+- To move both memberships, use `--move-combos Base,Nav Combos`. Two moves matching the same combo will fail.
+- Global combos match every included layer. Combo moves skip combos marked `draw_separate: true`.
+
+## Options
+
+| Option | Purpose |
+| --- | --- |
+| `--include-layers LAYER...` | Start with only these layers. |
+| `--move-layer SRC[:FIELD] TARGET[:FIELD]` | Move a layer or field. Repeat for each move. |
+| `--move-combos SOURCE_SET TARGET` | Move combos from a comma-separated list or `'*'`. Repeat for distinct combos. |
+| `--exclude-layers LAYER...` | Drop layers, including newly created ones. |
+| `-o, --output FILE` | Write YAML to a file. Defaults to standard output. |
+
+**Processing order** — Include layers → apply layer moves in order → move combos → exclude layers → hide configured legends.
+
+## Rules and limitations
+
+- Missing targets are created automatically. Whole layers can only move to empty targets.
+- Field moves cannot overwrite legends or target the same field twice.
+- Trigger keys (`tk`) resolve on the selected original layers and become key positions (`p`).
+- If combos overlap, adjust their [alignment and offset](KEYMAP_SPEC.md#combos) in the keymap YAML. When parsing ZMK firmware, you can set these in [`parse_config.zmk_combos`](CONFIGURATION.md#zmk_combos).
+
+## Examples and customization
+
+[Ferris Sweep example](examples/transform/) · [Hide legends with `transform_config`](CONFIGURATION.md#transform-configuration) · [Style corners and glyphs](examples/transform/config.yaml)

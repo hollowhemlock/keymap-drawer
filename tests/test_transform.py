@@ -500,7 +500,7 @@ class TransformCliTest(unittest.TestCase):
                 "nav",
                 "stacked:br",
                 "--move-combos",
-                "colemak_dh,nav,num",
+                "colemak_dh,num",
                 "stacked_combos",
             ],
             cwd=REPO_ROOT,

@@ -70,23 +70,11 @@ combos:
 - p: [17, 18]
   k: {t: )}
   l: [stacked_combos]
-- p: [16, 17]
-  k: (<
-  l: [stacked_combos]
-- p: [17, 18]
-  k: )>
-  l: [stacked_combos]
 - p: [26, 27]
   k: '['
   l: [stacked_combos]
 - p: [27, 28]
   k: ']'
-  l: [stacked_combos]
-- p: [26, 27]
-  k: '[{'
-  l: [stacked_combos]
-- p: [27, 28]
-  k: ']}'
   l: [stacked_combos]
 - p: [32, 33]
   k: {t: Fun, type: layer-tl}
