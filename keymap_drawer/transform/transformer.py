@@ -101,10 +101,6 @@ class ComboState:
     combo: ComboSpec
     preserve_key_dict: bool = False
 
-    def clone(self) -> "ComboState":
-        """Return a deep copy of the combo state."""
-        return ComboState(combo=self.combo.model_copy(deep=True), preserve_key_dict=self.preserve_key_dict)
-
     def dump(self) -> dict:
         """Serialize the combo while preserving explicit single-field key dicts."""
         raw = self.combo.model_dump(by_alias=True, exclude_defaults=True)
@@ -175,17 +171,15 @@ def transform_keymap(  # pylint: disable=too-many-locals
     layer_renames = _build_layer_rename_map(selected_names, move_layers)
     source_layers = {name: all_layers[name] for name in selected_names}
     output_layers = {name: layer.clone() for name, layer in source_layers.items()}
-    template_layer = next(iter(source_layers.values()))
 
     _validate_combo_specs(move_combos, source_layers)
     touched_fields = _apply_layer_moves(output_layers, move_layers)
 
     output_combos = _transform_combos(
-        keymap.get("combos", []),
+        _normalize_combos(keymap.get("combos"), layer_names),
         move_combos=move_combos,
         output_layers=output_layers,
         source_layers=source_layers,
-        template_layer=template_layer,
         layer_renames=layer_renames,
     )
     _validate_exclude_layers(exclude_layers, output_layers)
@@ -259,11 +253,14 @@ def _select_layers(
 def _build_layer_rename_map(layer_names: Sequence[str], move_layers: Sequence[LayerMoveSpec]) -> dict[str, str]:
     renames = {name: name for name in layer_names}
     for spec in move_layers:
-        if spec.target_field is not None:
-            continue
         for original_name, current_name in list(renames.items()):
-            if current_name == spec.source_layer:
+            if current_name != spec.source_layer:
+                continue
+            if spec.target_field is None:
                 renames[original_name] = spec.target_layer
+            else:
+                # A field move consumes the layer, even if a later move reuses its name.
+                del renames[original_name]
     return renames
 
 
@@ -376,28 +373,33 @@ def _apply_field_move(
         _set_field(target_key, target_field, source_value)
 
 
-def _transform_combos(  # pylint: disable=too-many-locals
-    raw_combos: object,
+def _normalize_combos(raw_combos: object, layer_names: Sequence[str]) -> list[ComboState]:
+    if raw_combos is None:
+        return []
+    if not isinstance(raw_combos, list):
+        raise TransformError('input keymap "combos" must be a list when present')
+
+    combos = []
+    for index, spec in enumerate(raw_combos):
+        if not isinstance(spec, dict):
+            raise TransformError(f"combos[{index}] must be a mapping")
+        combo = ComboSpec(**ComboSpec.normalize_fields(dict(spec)))
+        for layer in combo.layers:
+            if layer not in layer_names:
+                raise TransformError(f'combos[{index}] references unknown layer "{layer}"')
+        combos.append(ComboState(combo=combo, preserve_key_dict=isinstance(spec.get("k"), dict)))
+    return combos
+
+
+def _transform_combos(
+    combos: Sequence[ComboState],
     *,
     move_combos: Sequence[ComboMoveSpec],
     output_layers: dict[str, LayerState],
     source_layers: Mapping[str, LayerState],
-    template_layer: LayerState,
     layer_renames: Mapping[str, str],
 ) -> list[ComboState]:
-    if raw_combos is None:
-        raw_combos = []
-    if not isinstance(raw_combos, list):
-        raise TransformError('input keymap "combos" must be a list when present')
-
-    combos = [
-        ComboState(
-            combo=ComboSpec(**ComboSpec.normalize_fields(dict(combo_spec))),
-            preserve_key_dict=isinstance(combo_spec.get("k"), dict),
-        )
-        for combo_spec in raw_combos
-    ]
-    moved_seen: dict[tuple[str, tuple[int, ...], str], ComboState] = {}
+    moved_seen: dict[tuple[str, tuple[int, ...], str], ComboSpec] = {}
     out: list[ComboState] = []
 
     for combo_state in _filter_combos(combos, source_layers):
@@ -425,35 +427,56 @@ def _transform_combos(  # pylint: disable=too-many-locals
         if matching_specs:
             spec = matching_specs[0]
             if spec.target_layer not in output_layers:
-                output_layers[spec.target_layer] = template_layer.empty_like()
+                output_layers[spec.target_layer] = next(iter(source_layers.values())).empty_like()
 
-            moved = combo_state.clone()
-            moved.combo.layers = _rewrite_combo_layers(combo, spec, source_layers, layer_renames)
-            dedup_key = (
-                spec.target_layer,
-                tuple(sorted(moved.combo.key_positions)),
-                _combo_key_signature(moved.combo.key),
-            )
-            if dedup_key in moved_seen:
-                existing = moved_seen[dedup_key]
-                if _combo_metadata_signature(existing.combo) != _combo_metadata_signature(moved.combo):
-                    raise TransformError(
-                        "cannot move combo at positions "
-                        f"{combo.key_positions} to layer {spec.target_layer}: "
-                        "conflicting combo metadata for combos sharing the same positions and key"
-                    )
-                existing.combo.layers = _merge_layer_names(existing.combo.layers, moved.combo.layers)
+            combo.layers = _rewrite_combo_layers(combo, spec, source_layers, layer_renames)
+            dedup_key = _combo_identity(spec.target_layer, combo)
+            if existing := moved_seen.get(dedup_key):
+                _check_combo_metadata(existing, combo, spec.target_layer)
+                existing.layers = list(dict.fromkeys([*existing.layers, *combo.layers]))
                 continue
-            moved_seen[dedup_key] = moved
-            out.append(moved)
-            continue
+            moved_seen[dedup_key] = combo
+        elif combo.layers:
+            combo.layers = list(dict.fromkeys(layer_renames[name] for name in combo.layers if name in layer_renames))
+            if not combo.layers:
+                continue
+        out.append(combo_state)
 
-        untouched = combo_state.clone()
-        if untouched.combo.layers:
-            untouched.combo.layers = _rename_layer_names(untouched.combo.layers, layer_renames)
-        out.append(untouched)
+    return _deduplicate_destinations(out, moved_seen) if moved_seen else out
 
-    return out
+
+def _combo_identity(layer: str, combo: ComboSpec) -> tuple[str, tuple[int, ...], str]:
+    return layer, tuple(sorted(combo.key_positions)), _combo_key_signature(combo.key)
+
+
+def _deduplicate_destinations(
+    combos: Sequence[ComboState], moved: Mapping[tuple[str, tuple[int, ...], str], ComboSpec]
+) -> list[ComboState]:
+    """Keep the moved copy on each destination and preserve other memberships."""
+    result = []
+    for state in combos:
+        combo = state.combo
+        if combo.layers and not combo.draw_separate:
+            remaining = []
+            for layer in combo.layers:
+                existing = moved.get(_combo_identity(layer, combo))
+                if existing is None or existing is combo:
+                    remaining.append(layer)
+                else:
+                    _check_combo_metadata(existing, combo, layer)
+            if not remaining:
+                continue
+            combo.layers = remaining
+        result.append(state)
+    return result
+
+
+def _check_combo_metadata(existing: ComboSpec, combo: ComboSpec, layer: str) -> None:
+    if _combo_metadata_signature(existing) != _combo_metadata_signature(combo):
+        raise TransformError(
+            f"cannot move combo at positions {combo.key_positions} to layer {layer}: "
+            "conflicting combo metadata for combos sharing the same positions and key"
+        )
 
 
 def _combo_matches_spec(combo: ComboSpec, spec: ComboMoveSpec, source_layers: Mapping[str, LayerState]) -> bool:
@@ -470,39 +493,15 @@ def _rewrite_combo_layers(
     source_layers: Mapping[str, LayerState],
     layer_renames: Mapping[str, str],
 ) -> list[str]:
-    original_layers = list(combo.layers) if combo.layers else list(source_layers)
-    current_layers = [layer_renames.get(layer, layer) for layer in original_layers]
+    original_layers = combo.layers or list(source_layers)
     moved_from = set(spec.source_layers or original_layers)
-    rewritten: list[str] = []
-    inserted_target = False
-
-    for original_layer, current_layer in zip(original_layers, current_layers):
-        if original_layer in moved_from:
-            if not inserted_target:
-                rewritten.append(spec.target_layer)
-                inserted_target = True
-            continue
-        rewritten.append(current_layer)
-
-    if not inserted_target:
-        rewritten.append(spec.target_layer)
-
-    return _merge_layer_names((), rewritten)
-
-
-def _rename_layer_names(layers: Sequence[str], layer_renames: Mapping[str, str]) -> list[str]:
-    return _merge_layer_names((), [layer_renames.get(layer, layer) for layer in layers])
-
-
-def _merge_layer_names(existing: Sequence[str], new_layers: Sequence[str]) -> list[str]:
-    merged: list[str] = []
-    seen: set[str] = set()
-    for layer in [*existing, *new_layers]:
-        if layer in seen:
-            continue
-        seen.add(layer)
-        merged.append(layer)
-    return merged
+    return list(
+        dict.fromkeys(
+            spec.target_layer if layer in moved_from else layer_renames[layer]
+            for layer in original_layers
+            if layer in moved_from or layer in layer_renames
+        )
+    )
 
 
 def _filter_combos(combos: Sequence[ComboState], output_layers: Mapping[str, LayerState]) -> list[ComboState]:

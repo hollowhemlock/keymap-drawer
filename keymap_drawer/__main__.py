@@ -144,12 +144,14 @@ def _load_keymap_yaml(in_buf) -> dict:
 
 def transform(args: Namespace, config: Config) -> None:
     """Transform a keymap YAML into another keymap YAML."""
-    yaml_data = _load_keymap_yaml(args.keymap_yaml)
-    transform_config = config.transform_config
-    if custom_config := yaml_data.get("transform_config"):
-        transform_config = TransformConfig.model_validate(transform_config.model_dump() | custom_config)
-
     try:
+        yaml_data = _load_keymap_yaml(args.keymap_yaml)
+        transform_config = config.transform_config
+        if (custom_config := yaml_data.get("transform_config")) is not None:
+            if not isinstance(custom_config, dict):
+                raise TransformError('input keymap "transform_config" must be a mapping')
+            transform_config = TransformConfig.model_validate(transform_config.model_dump() | custom_config)
+
         move_layers = [parse_layer_move_spec(source, target) for source, target in args.move_layer or []]
         move_combos = [parse_combo_move_spec(source_set, target) for source_set, target in args.move_combos or []]
         transformed = transform_keymap(
@@ -160,10 +162,13 @@ def transform(args: Namespace, config: Config) -> None:
             include_layers=args.include_layers,
             exclude_layers=args.exclude_layers,
         )
-        yaml.safe_dump(
-            transformed, args.output, width=160, sort_keys=False, default_flow_style=None, allow_unicode=True
-        )
-    except TransformError as exc:
+        # Finish reading, validating and serializing before opening a possibly existing output.
+        output = yaml.safe_dump(transformed, width=160, sort_keys=False, default_flow_style=None, allow_unicode=True)
+        if args.output == "-":
+            sys.stdout.write(output)
+        else:
+            Path(args.output).write_text(output, encoding="utf-8")
+    except (ValueError, yaml.YAMLError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(2)
 
@@ -176,7 +181,7 @@ def main() -> None:  # pylint: disable=too-many-statements
     parser.add_argument(
         "-c",
         "--config",
-        help="A YAML file containing settings for parsing and drawing, "
+        help="A YAML file containing settings for parsing, transforming and drawing, "
         "default can be dumped using `dump-config` command and to be modified",
         type=FileType("rt", encoding="utf-8"),
     )
@@ -337,12 +342,11 @@ def main() -> None:  # pylint: disable=too-many-statements
         "-o",
         "--output",
         help="Output to path instead of stdout",
-        type=FileType("wt", encoding="utf-8"),
-        default=sys.stdout,
+        default="-",
     )
 
     dump_p = subparsers.add_parser(
-        "dump-config", help="dump default draw and parse config to stdout that can be passed to -c/--config option"
+        "dump-config", help="dump default config to stdout that can be passed to -c/--config option"
     )
     dump_p.add_argument(
         "-o",

@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 import yaml
@@ -138,6 +139,58 @@ class TransformEngineTest(unittest.TestCase):
         self.assertEqual(moved_combo["l"], ["ComboLayer"])
         self.assertEqual(moved_combo["k"], "Esc")
         self.assertEqual(transformed["combos"][1]["draw_separate"], True)
+
+    def test_reusing_layer_name_does_not_restore_removed_combos(self):
+        keymap = self.keymap()
+        keymap["combos"] = [
+            {"p": [0, 1], "k": "Esc", "l": ["Nav"]},
+            {"p": [0, 1], "k": "Enter", "l": ["Num"]},
+            {"p": [0, 1], "k": "Tab", "l": ["Nav", "Base"]},
+        ]
+        moves = [parse_layer_move_spec("Nav", "Base:tr"), parse_layer_move_spec("Num", "Nav")]
+        transformed = transform_keymap(keymap, transform_config=self.cfg, move_layers=moves)
+        self.assertEqual([(c["k"], c["l"]) for c in transformed["combos"]], [("Enter", ["Nav"]), ("Tab", ["Base"])])
+
+        transformed = transform_keymap(
+            keymap, transform_config=self.cfg, move_layers=moves, move_combos=[parse_combo_move_spec("Base", "Combos")]
+        )
+        self.assertEqual([(c["k"], c["l"]) for c in transformed["combos"]], [("Enter", ["Nav"]), ("Tab", ["Combos"])])
+
+        transformed = transform_keymap(
+            keymap, transform_config=self.cfg, move_layers=moves, move_combos=[parse_combo_move_spec("Nav", "Combos")]
+        )
+        self.assertEqual(transformed["combos"][0]["l"], ["Combos"])
+
+    def test_unknown_combo_layer_rejected_before_filtering(self):
+        keymap = self.keymap()
+        keymap["combos"] = [{"p": [0, 1], "k": "Esc", "l": ["Bsae"]}]
+        with self.assertRaisesRegex(TransformError, "Bsae"):
+            transform_keymap(keymap, transform_config=self.cfg, include_layers=["Base"])
+
+    def test_move_combos_deduplicates_existing_target_in_either_order(self):
+        keymap = self.keymap()
+        existing = {"p": [0, 1], "k": "Esc", "l": ["Base"]}
+        source = {"p": [0, 1], "k": "Esc", "l": ["Nav"]}
+        for combos in ([existing, source], [source, existing]):
+            with self.subTest(combos=combos):
+                keymap["combos"] = combos
+                transformed = transform_keymap(
+                    keymap, transform_config=self.cfg, move_combos=[parse_combo_move_spec("Nav", "Base")]
+                )
+                self.assertEqual(transformed["combos"], [existing])
+
+    def test_shared_combos_keep_one_copy_per_destination(self):
+        keymap = self.keymap()
+        keymap["combos"] = [
+            {"p": [0, 1], "k": "Esc", "l": ["Nav", "Num"]},
+            {"p": [0, 1], "k": "Esc", "l": ["Mouse", "Base"]},
+        ]
+        transformed = transform_keymap(
+            keymap,
+            transform_config=self.cfg,
+            move_combos=[parse_combo_move_spec("Nav", "Base"), parse_combo_move_spec("Mouse", "Num")],
+        )
+        self.assertCountEqual([layer for combo in transformed["combos"] for layer in combo["l"]], ["Base", "Num"])
 
     def test_move_combos_preserves_distinct_trigger_keys(self):
         keymap = {
@@ -324,6 +377,50 @@ class TransformEngineTest(unittest.TestCase):
 class TransformCliTest(unittest.TestCase):
     """CLI-level transform checks."""
 
+    def test_transform_reads_input_before_writing_same_path(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "keys.yaml"
+            path.write_text("layers: {Base: [A, B]}", encoding="utf-8")
+            subprocess.run(
+                [sys.executable, "-m", "keymap_drawer", "transform", path, "--move-layer", "Base", "Main", "-o", path],
+                capture_output=True,
+                check=True,
+            )
+            self.assertEqual(yaml.safe_load(path.read_text(encoding="utf-8")), {"layers": {"Main": ["A", "B"]}})
+
+    def test_failed_transform_leaves_existing_output_intact(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "output.yaml"
+            for data in (
+                "layers: {Base: [A, B]}",
+                "scalar",
+                "layers: [",
+                "layers: {Base: [A]}\ntransform_config: invalid",
+            ):
+                with self.subTest(data=data):
+                    path.write_text("existing output", encoding="utf-8")
+                    proc = subprocess.run(
+                        [
+                            sys.executable,
+                            "-m",
+                            "keymap_drawer",
+                            "transform",
+                            "-",
+                            "--move-layer",
+                            "Unknown",
+                            "Main",
+                            "-o",
+                            path,
+                        ],
+                        input=data,
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(proc.returncode, 2, proc.stderr)
+                    self.assertIn("Error:", proc.stderr)
+                    self.assertNotIn("Traceback", proc.stderr)
+                    self.assertEqual(path.read_text(encoding="utf-8"), "existing output")
+
     def test_trigger_key_combos_render_after_transform(self):
         keymap = {
             "layout": {"ortho_layout": {"rows": 1, "columns": 4}},
@@ -346,6 +443,8 @@ class TransformCliTest(unittest.TestCase):
                         "--move-combos",
                         "Base",
                         "Combos",
+                        "-o",
+                        "-",
                     ],
                     input=yaml.safe_dump(keymap),
                     capture_output=True,
