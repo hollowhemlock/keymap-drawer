@@ -1,6 +1,4 @@
-# Copy zmk_combos into your keymap-drawer parse_config when parsing this ZMK layout.
-# The names below match the combo nodes generated from
-# https://github.com/hollowhemlock/zmk-config/blob/05cc83126e459070a86332f26720c807d8217181/config/includes/combos_main.dtsi
+# Replace the example names under zmk_combos with the combo node names from your ZMK firmware.
 parse_config:
   zmk_combos:
     # These pairs share key positions. Place the nav labels below the others.

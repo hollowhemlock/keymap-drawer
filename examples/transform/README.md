@@ -15,8 +15,9 @@ To draw just the keys, run this command in `examples/transform/`.
 keymap -c config.yaml draw -k ferris/sweep stacked.yaml --select-layers stacked --keys-only -o keys.svg
 ```
 
-## Parsing ZMK firmware
+## Optional combo positioning for ZMK
 
-The quick start uses an already parsed keymap. If you start from the [Ferris Sweep ZMK source](https://github.com/hollowhemlock/zmk-config/blob/05cc83126e459070a86332f26720c807d8217181/config/base.keymap), copy the [`zmk_combos` settings](parse_config.yaml) into your existing keymap-drawer `parse_config` before running `keymap parse`. The names must match your firmware's combo nodes.
+The quick start uses an already parsed keymap. If you parse your own ZMK firmware, you can position combos that share a key pair using [`parse_config.zmk_combos`](parse_config.yaml).
+Copy the settings into your keymap-drawer config and replace the example names (such as `combo_lpar`) with your firmware's combo node names before running `keymap parse`.
 
-To include the four `nav` combos, use that new parse output as the transform input and change the combo move to `--move-combos colemak_dh,nav,num stacked_combos`. The parser settings place the `nav` labels below the other labels on the same key pairs.
+For the Ferris Sweep layout shown here, pass the new YAML to `keymap transform` and use `--move-combos colemak_dh,nav,num stacked_combos` to include all 34 combos. The settings place the four `nav` labels below the parentheses and brackets.
